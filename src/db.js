@@ -196,14 +196,28 @@ function openDbLayer(file) {
   // so for display we merge it with the historical archive imported from
   // explorer.nemtool.com, preferring the live row whenever a mosaic ID
   // (namespace:name) appears in both.
-  const _mosCombinedSelectStmt = db.prepare(`
-    SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM (
-      SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM mosaics
-      UNION
-      SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM mosaics_archive
+  // Live rows carry no height/time_stamp (the node's definition listing doesn't
+  // return them), so fill both from the archive — otherwise every mosaic the
+  // live cache knows about sorts to the bottom of the list. The archive is
+  // keyed by `no` and can hold several definitions of one mosaic; MAX(no) makes
+  // SQLite take the other columns from the newest of them.
+  const mosMergedCte = `
+    WITH arch AS (
+      SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp, MAX(no)
+      FROM mosaics_archive GROUP BY namespace, name
+    ),
+    merged AS (
+      SELECT l.namespace, l.name, l.creator, l.description, l.divisibility, l.supply, l.transferable,
+        COALESCE(l.height, a.height) AS height, COALESCE(l.time_stamp, a.time_stamp) AS time_stamp
+      FROM mosaics l LEFT JOIN arch a ON a.namespace = l.namespace AND a.name = l.name
+      UNION ALL
+      SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM arch
         WHERE (namespace || ':' || name) NOT IN (SELECT namespace || ':' || name FROM mosaics)
     )
-    ORDER BY height DESC LIMIT ? OFFSET ?
+  `;
+  const _mosCombinedSelectStmt = db.prepare(`
+    ${mosMergedCte}
+    SELECT * FROM merged ORDER BY height DESC LIMIT ? OFFSET ?
   `);
   const _mosCombinedCountStmt = db.prepare(`
     SELECT COUNT(*) AS c FROM (
@@ -213,21 +227,14 @@ function openDbLayer(file) {
     )
   `);
   const _mosByNamespaceStmt = db.prepare(`
-    SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM (
-      SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM mosaics WHERE namespace = ?
-      UNION
-      SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM mosaics_archive
-        WHERE namespace = ? AND (namespace || ':' || name) NOT IN (SELECT namespace || ':' || name FROM mosaics)
-    )
-    ORDER BY name ASC
+    ${mosMergedCte}
+    SELECT * FROM merged WHERE namespace = ? ORDER BY name ASC
   `);
   const _mosByNsAndNameStmt = db.prepare(`
-    SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM (
-      SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM mosaics WHERE namespace = ? AND name = ?
-      UNION
-      SELECT namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM mosaics_archive WHERE namespace = ? AND name = ?
-    ) LIMIT 1
+    ${mosMergedCte}
+    SELECT * FROM merged WHERE namespace = ? AND name = ? LIMIT 1
   `);
+  const _mosArchMaxNoStmt = db.prepare("SELECT MAX(no) AS maxNo FROM mosaics_archive");
   const _pollUpsertStmt = db.prepare(
     "INSERT OR REPLACE INTO polls (id, address, title, type, doe) VALUES (?, ?, ?, ?, ?)",
   );
@@ -354,9 +361,10 @@ function openDbLayer(file) {
     getArchivedMosaicsCount: () => _mosArchCountStmt.get().c,
     getMosaicsWithArchive: (limit = 25, offset = 0) => _mosCombinedSelectStmt.all(limit, offset),
     getMosaicsWithArchiveCount: () => _mosCombinedCountStmt.get().c,
-    getMosaicsByNamespace: (fqn) => _mosByNamespaceStmt.all(fqn, fqn),
+    getMosaicsByNamespace: (fqn) => _mosByNamespaceStmt.all(fqn),
     getMosaicByNsAndName: (namespace, name) =>
-      _mosByNsAndNameStmt.get(namespace, name, namespace, name) || null,
+      _mosByNsAndNameStmt.get(namespace, name) || null,
+    getMaxMosaicArchiveNo: () => _mosArchMaxNoStmt.get().maxNo,
     getMosaicTransfers: (limit = 25, offset = 0, ns = null, m = null) =>
       ns && m
         ? _mtSelectByMosaicStmt.all(ns, m, limit, offset)
@@ -465,6 +473,9 @@ export function getMosaicsByNamespace(fqn) {
 }
 export function getMosaicByNsAndName(namespace, name) {
   return layer().getMosaicByNsAndName(namespace, name);
+}
+export function getMaxMosaicArchiveNo() {
+  return layer().getMaxMosaicArchiveNo();
 }
 export function getMosaicTransfers(limit = 25, offset = 0, ns = null, m = null) {
   return layer().getMosaicTransfers(limit, offset, ns, m);

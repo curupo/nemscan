@@ -10,6 +10,7 @@ import {
   refreshAllMosaicsDeep,
   importNamespaceArchive,
   importMosaicArchive,
+  refreshMosaicArchive,
   importMosaicTransferArchive,
   refreshMosaicTransfers,
   importTxTypeArchive,
@@ -1188,7 +1189,7 @@ setTimeout(() => {
   // Mainnet-only jobs: their data sources (nemtool.com, nemnodes.org,
   // CoinGecko) have no testnet equivalent.
   runFor("mainnet", importNamespaceArchive);
-  runFor("mainnet", importMosaicArchive);
+  runFor("mainnet", () => importMosaicArchive().then(refreshMosaicArchive));
   runFor("mainnet", () => importMosaicTransferArchive().then(refreshMosaicTransfers));
   runFor("mainnet", () => importTxTypeArchive().then(refreshTxTypeArchive));
   runFor("mainnet", importPollArchive);
@@ -1201,6 +1202,7 @@ setTimeout(() => {
   setInterval(() => runFor("mainnet", refreshLiveRichList), 5 * 60 * 1000);
   setInterval(() => runFor("mainnet", refreshPriceCache), 60 * 1000);
   setInterval(() => runForEachNetwork(refreshNodeOptions), 5 * 60 * 1000);
+  setInterval(() => runFor("mainnet", refreshMosaicArchive), 10 * 60 * 1000);
   setInterval(() => runFor("mainnet", refreshMosaicTransfers), 5 * 60 * 1000);
   setInterval(() => runFor("mainnet", refreshTxTypeArchive), 5 * 60 * 1000);
   // Deep mosaic refresh: first run 2 minutes after startup to avoid congestion,

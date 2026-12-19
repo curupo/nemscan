@@ -17,6 +17,7 @@ const {
   refreshNamespacesCache,
   scanBlockHeightsForDailyTx,
   refreshDailyTxStats,
+  refreshMosaicArchive,
   importMosaicTransferArchive,
   refreshMosaicTransfers,
   importTxTypeArchive,
@@ -33,6 +34,10 @@ const {
   getCacheMeta,
   getMosaicTransfers,
   getMaxMosaicTransferNo,
+  getMaxMosaicArchiveNo,
+  getMosaicByNsAndName,
+  upsertMosaicArchive,
+  setCacheMeta,
   getTxTypeArchiveCount,
   getTxTypeArchive,
   upsertTxTypeArchive,
@@ -730,5 +735,47 @@ test("refreshRichListCache also registers manual exchange addresses not present 
     const row = getExchangeAddresses().find((r) => r.address === address);
     assert.ok(row, "expected refreshRichListCache to have registered the manual address");
     assert.equal(row.exchange_name, exchangeName);
+  });
+});
+
+const mosaicItem = (no) => ({
+  no, namespace: "top", mosaicName: `m${no}`, creator: "C", description: "",
+  divisibility: 0, initialSupply: 1, transferable: 1, height: no, timeStamp: no,
+});
+
+test("refreshMosaicArchive does nothing before the initial import has completed", async (t) => {
+  const fetchMock = t.mock.method(global, "fetch", async () => ({ ok: true, json: async () => [] }));
+  await networkContext.run("testnet", () => refreshMosaicArchive());
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
+
+test("refreshMosaicArchive saves nothing if a later page fails, so no gap is left behind", async (t) => {
+  await networkContext.run("mainnet", async () => {
+    setCacheMeta("mosaics_archive_imported", Date.now());
+    upsertMosaicArchive(100, "top", "m100", "C", "", 0, 1, 1, 100, 100);
+    t.mock.method(global, "fetch", async (url, opts) =>
+      JSON.parse(opts.body).no == null
+        ? { ok: true, json: async () => [mosaicItem(130), mosaicItem(120)] }
+        : { ok: false, status: 500 },
+    );
+    t.mock.method(console, "error", () => {});
+    await refreshMosaicArchive();
+    assert.equal(getMaxMosaicArchiveNo(), 100);
+  });
+});
+
+test("refreshMosaicArchive pages back until it reaches a known record", async (t) => {
+  await networkContext.run("mainnet", async () => {
+    const fetchMock = t.mock.method(global, "fetch", async (url, opts) => ({
+      ok: true,
+      json: async () =>
+        JSON.parse(opts.body).no == null
+          ? [mosaicItem(130), mosaicItem(120)]
+          : [mosaicItem(110), mosaicItem(100)],
+    }));
+    await refreshMosaicArchive();
+    assert.equal(fetchMock.mock.callCount(), 2);
+    assert.equal(getMaxMosaicArchiveNo(), 130);
+    assert.equal(getMosaicByNsAndName("top", "m110").height, 110);
   });
 });

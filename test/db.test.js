@@ -16,6 +16,13 @@ const {
   setCacheMeta,
   getCacheMeta,
   upsertBlock,
+  upsertMosaic,
+  upsertMosaicArchive,
+  getMosaicsWithArchive,
+  getMosaicsWithArchiveCount,
+  getMosaicByNsAndName,
+  getMosaicsByNamespace,
+  getMaxMosaicArchiveNo,
   getCachedBlock,
   upsertMosaicTransfer,
   getMosaicTransfers,
@@ -329,5 +336,35 @@ test("getBlocksInRange returns rows within [from, to] ascending by height", () =
     upsertBlock(710, 710, JSON.stringify({ height: 710, marker: "c" }));
     const rows = getBlocksInRange(701, 709);
     assert.deepEqual(rows.map((r) => r.height), [705]);
+  });
+});
+
+test("mosaic queries fill a live row's missing height/time_stamp from the archive and sort by it", () => {
+  networkContext.run("mainnet", () => {
+    upsertMosaicArchive(1000001, "old", "coin", "C", "archived", 0, 1, 1, 1000, 111);
+    upsertMosaicArchive(2000001, "new", "coin", "C", "archived", 0, 1, 1, 2000, 222);
+    // Same mosaic as the newer archive row, as the live refresh stores it.
+    upsertMosaic(1, "new", "coin", "C", "live", 0, 5, 1, null, null);
+
+    const rows = getMosaicsWithArchive(10, 0);
+    assert.deepEqual(rows.map((r) => r.namespace), ["new", "old"]);
+    assert.equal(getMosaicsWithArchiveCount(), 2);
+    for (const m of [rows[0], getMosaicByNsAndName("new", "coin"), getMosaicsByNamespace("new")[0]]) {
+      assert.equal(m.description, "live");
+      assert.equal(m.supply, 5);
+      assert.equal(m.height, 2000);
+      assert.equal(m.time_stamp, 222);
+    }
+  });
+});
+
+test("a redefined mosaic appears once, using its newest archive row", () => {
+  networkContext.run("mainnet", () => {
+    upsertMosaicArchive(3000001, "old", "coin", "C", "redefined", 0, 1, 1, 3000, 333);
+    const rows = getMosaicsWithArchive(10, 0);
+    assert.equal(rows.length, getMosaicsWithArchiveCount());
+    assert.equal(rows[0].description, "redefined");
+    assert.equal(getMosaicByNsAndName("old", "coin").height, 3000);
+    assert.equal(getMaxMosaicArchiveNo(), 3000001);
   });
 });

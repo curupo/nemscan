@@ -13,6 +13,7 @@ import {
   upsertNamespaceArchive,
   upsertMosaic,
   upsertMosaicArchive,
+  getMaxMosaicArchiveNo,
   upsertPoll,
   upsertRichListEntry,
   upsertBlock,
@@ -282,8 +283,23 @@ const NEMTOOL_MOSAIC_LIST_URL =
 // know about right now, so older mosaics under since-dropped namespaces
 // disappear from view. explorer.nemtool.com keeps a full historical mosaic
 // index browsable via cursor pagination on its internal `no` field — we walk
-// it once and persist the results locally (mosaics_archive). One-time only,
-// since the historical records it covers are immutable.
+// it once and persist the results locally (mosaics_archive). This backfill runs
+// once; refreshMosaicArchive below picks up mosaics created afterwards.
+function saveMosaicArchiveItem(item) {
+  upsertMosaicArchive(
+    item.no,
+    item.namespace,
+    item.mosaicName,
+    item.creator,
+    item.description || "",
+    item.divisibility || 0,
+    item.initialSupply || 0,
+    item.transferable ? 1 : 0,
+    item.height || null,
+    item.timeStamp || null,
+  );
+}
+
 export async function importMosaicArchive() {
   if (getCacheMeta("mosaics_archive_imported")) {
     // Re-import if height data is missing (schema upgrade from older DB).
@@ -309,20 +325,7 @@ export async function importMosaicArchive() {
       if (!res.ok) throw new Error(`status ${res.status}`);
       const batch = await res.json();
       if (!Array.isArray(batch) || !batch.length) break;
-      for (const item of batch) {
-        upsertMosaicArchive(
-          item.no,
-          item.namespace,
-          item.mosaicName,
-          item.creator,
-          item.description || "",
-          item.divisibility || 0,
-          item.initialSupply || 0,
-          item.transferable ? 1 : 0,
-          item.height || null,
-          item.timeStamp || null,
-        );
-      }
+      for (const item of batch) saveMosaicArchiveItem(item);
       imported += batch.length;
       const last = batch[batch.length - 1].no;
       if (batch.length < 50 || last === cursor) break;
@@ -335,6 +338,48 @@ export async function importMosaicArchive() {
     );
   } catch (err) {
     console.error("Mosaic archive import failed:", err.message);
+  }
+}
+
+const _refreshingMosaicArchive = { mainnet: false, testnet: false };
+
+// Top-up for mosaics created since the last import or top-up: the live cache
+// has no height/time_stamp for them, so the archive is their only source.
+// Records are saved only after the walk reaches known data — saving page by page
+// would raise the local max and leave a permanent gap if a later page failed.
+export async function refreshMosaicArchive() {
+  const network = currentNetwork();
+  if (_refreshingMosaicArchive[network]) return;
+  if (!getCacheMeta("mosaics_archive_imported")) return;
+  _refreshingMosaicArchive[network] = true;
+  try {
+    const localMax = getMaxMosaicArchiveNo() || 0;
+    const fresh = [];
+    let cursor = null;
+    for (;;) {
+      const body =
+        cursor != null ? { pageSize: 50, no: cursor } : { pageSize: 50 };
+      const res = await fetch(NEMTOOL_MOSAIC_LIST_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      const batch = await res.json();
+      if (!Array.isArray(batch) || !batch.length) break;
+      const unknown = batch.filter((item) => item.no > localMax);
+      fresh.push(...unknown);
+      const last = batch[batch.length - 1].no;
+      if (unknown.length < batch.length || last === cursor) break;
+      cursor = last;
+      await new Promise((r) => setTimeout(r, ARCHIVE_PAGE_DELAY_MS));
+    }
+    fresh.forEach(saveMosaicArchiveItem);
+    if (fresh.length) console.log(`Mosaic archive top-up: ${fresh.length} new records`);
+  } catch (err) {
+    console.error("Mosaic archive top-up failed:", err.message);
+  } finally {
+    _refreshingMosaicArchive[network] = false;
   }
 }
 
