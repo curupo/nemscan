@@ -140,11 +140,24 @@ function openDbLayer(file) {
     db.exec("ALTER TABLE mosaics_archive ADD COLUMN time_stamp INTEGER");
   } catch {}
 
+  // NIS `meta.id` is each node's own row number: it differs between nodes for
+  // the same item, so live rows are keyed by name instead. Databases filled
+  // under the old id key hold duplicates, which must go before the unique
+  // indexes can be built.
+  db.exec(`
+    DELETE FROM namespaces WHERE id NOT IN (
+      SELECT id FROM (SELECT id, MAX(height) FROM namespaces GROUP BY fqn)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_namespaces_fqn ON namespaces(fqn);
+    DELETE FROM mosaics WHERE id NOT IN (SELECT MAX(id) FROM mosaics GROUP BY namespace, name);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_mosaics_ns_name ON mosaics(namespace, name);
+  `);
+
   const _nsUpsertStmt = db.prepare(
-    "INSERT OR REPLACE INTO namespaces (id, fqn, owner, height) VALUES (?, ?, ?, ?)",
+    "INSERT OR REPLACE INTO namespaces (fqn, owner, height) VALUES (?, ?, ?)",
   );
   const _nsSelectStmt = db.prepare(
-    "SELECT id, fqn, owner, height FROM namespaces ORDER BY id DESC LIMIT ? OFFSET ?",
+    "SELECT id, fqn, owner, height FROM namespaces ORDER BY height DESC LIMIT ? OFFSET ?",
   );
   const _nsCountStmt = db.prepare("SELECT COUNT(*) AS c FROM namespaces");
   const _nsArchUpsertStmt = db.prepare(
@@ -179,7 +192,7 @@ function openDbLayer(file) {
     "SELECT fqn, owner, height FROM namespaces_archive WHERE fqn = ?",
   );
   const _mosUpsertStmt = db.prepare(
-    "INSERT OR REPLACE INTO mosaics (id, namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR REPLACE INTO mosaics (namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const _mosSelectStmt = db.prepare(
     "SELECT id, namespace, name, creator, description, divisibility, supply, transferable, height, time_stamp FROM mosaics ORDER BY id DESC LIMIT ? OFFSET ?",
@@ -389,10 +402,10 @@ function openDbLayer(file) {
       return row ? JSON.parse(row.raw) : null;
     },
     upsertBlock: (height, timeStamp, raw) => _blockUpsertStmt.run(height, timeStamp, raw),
-    upsertNamespace: (id, fqn, owner, height) => _nsUpsertStmt.run(id, fqn, owner, height),
+    upsertNamespace: (fqn, owner, height) => _nsUpsertStmt.run(fqn, owner, height),
     upsertNamespaceArchive: (no, fqn, owner, height) => _nsArchUpsertStmt.run(no, fqn, owner, height),
-    upsertMosaic: (id, namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp) =>
-      _mosUpsertStmt.run(id, namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp),
+    upsertMosaic: (namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp) =>
+      _mosUpsertStmt.run(namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp),
     upsertMosaicArchive: (no, namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp) =>
       _mosArchUpsertStmt.run(no, namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp),
     upsertPoll: (id, address, title, type, doe) => _pollUpsertStmt.run(id, address, title, type, doe),
@@ -528,14 +541,14 @@ export function upsertBlock(height, timeStamp, raw) {
 
 // ── Write wrappers (used by cache.js) ─────────────────────────────────────────
 
-export function upsertNamespace(id, fqn, owner, height) {
-  layer().upsertNamespace(id, fqn, owner, height);
+export function upsertNamespace(fqn, owner, height) {
+  layer().upsertNamespace(fqn, owner, height);
 }
 export function upsertNamespaceArchive(no, fqn, owner, height) {
   layer().upsertNamespaceArchive(no, fqn, owner, height);
 }
-export function upsertMosaic(id, namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp) {
-  layer().upsertMosaic(id, namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp);
+export function upsertMosaic(namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp) {
+  layer().upsertMosaic(namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp);
 }
 export function upsertMosaicArchive(no, namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp) {
   layer().upsertMosaicArchive(no, namespace, name, creator, description, divisibility, supply, transferable, height, timeStamp);

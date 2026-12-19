@@ -17,6 +17,9 @@ const {
   getCacheMeta,
   upsertBlock,
   upsertMosaic,
+  upsertNamespace,
+  getCachedMosaics,
+  getCachedNamespaces,
   upsertMosaicArchive,
   getMosaicsWithArchive,
   getMosaicsWithArchiveCount,
@@ -344,7 +347,7 @@ test("mosaic queries fill a live row's missing height/time_stamp from the archiv
     upsertMosaicArchive(1000001, "old", "coin", "C", "archived", 0, 1, 1, 1000, 111);
     upsertMosaicArchive(2000001, "new", "coin", "C", "archived", 0, 1, 1, 2000, 222);
     // Same mosaic as the newer archive row, as the live refresh stores it.
-    upsertMosaic(1, "new", "coin", "C", "live", 0, 5, 1, null, null);
+    upsertMosaic("new", "coin", "C", "live", 0, 5, 1, null, null);
 
     const rows = getMosaicsWithArchive(10, 0);
     assert.deepEqual(rows.map((r) => r.namespace), ["new", "old"]);
@@ -367,4 +370,16 @@ test("a redefined mosaic appears once, using its newest archive row", () => {
     assert.equal(getMosaicByNsAndName("old", "coin").height, 3000);
     assert.equal(getMaxMosaicArchiveNo(), 3000001);
   });
+});
+
+test("live mosaics and namespaces are stored once per name, not per node id", () => {
+  upsertMosaic("dup", "coin", "C", "first", 0, 5, 1, null, null);
+  upsertMosaic("dup", "coin", "C", "second", 0, 9, 1, null, null);
+  const mosaics = getCachedMosaics(1000).filter((m) => m.namespace === "dup");
+  assert.deepEqual(mosaics.map((m) => m.supply), [9]);
+
+  upsertNamespace("dupns", "OWNER", 1);
+  upsertNamespace("dupns", "OWNER", 2);
+  const namespaces = getCachedNamespaces(1000).filter((n) => n.fqn === "dupns");
+  assert.deepEqual(namespaces.map((n) => n.height), [2]);
 });

@@ -408,7 +408,7 @@ test("typeSpecificRows shows Recipient/Amount/Message for a plain transfer with 
 
 test("typeSpecificRows shows Multiplier + Mosaics (divided by divisibility) for a mosaic-attached transfer", () => {
   networkContext.run("mainnet", () => {
-    upsertMosaic(1, "dim", "coin", "CREATOR", "", 6, 1000, 1, 1, 1);
+    upsertMosaic("dim", "coin", "CREATOR", "", 6, 1000, 1, 1, 1);
     const rows = typeSpecificRows({
       type: 257,
       recipient: "RECIPADDR",
@@ -534,7 +534,7 @@ test("typeSpecificRows shows mosaic id, description, and properties for a mosaic
 
 test("typeSpecificRows shows an increase and its human-readable delta for a mosaic supply change", () => {
   networkContext.run("mainnet", () => {
-    upsertMosaic(1, "dim", "coin", "CREATOR", "", 6, 1000, 1, 1, 1);
+    upsertMosaic("dim", "coin", "CREATOR", "", 6, 1000, 1, 1, 1);
     const rows = typeSpecificRows({
       type: 16386,
       mosaicId: { namespaceId: "dim", name: "coin" },

@@ -59,7 +59,6 @@ export async function refreshNamespacesCache() {
     const data = await fetchNamespacesFromNode();
     for (const item of data.data || []) {
       upsertNamespace(
-        item.meta.id,
         item.namespace.fqn,
         item.namespace.owner,
         item.namespace.height,
@@ -190,7 +189,6 @@ export async function refreshMosaicsCache() {
             (item.mosaic.properties || []).map((p) => [p.name, p.value]),
           );
           upsertMosaic(
-            item.meta.id,
             item.mosaic.id.namespaceId,
             item.mosaic.id.name,
             item.mosaic.creator,
@@ -244,7 +242,6 @@ export async function refreshAllMosaicsDeep() {
                 (item.mosaic.properties || []).map((p) => [p.name, p.value]),
               );
               upsertMosaic(
-                item.meta.id,
                 item.mosaic.id.namespaceId,
                 item.mosaic.id.name,
                 item.mosaic.creator,
