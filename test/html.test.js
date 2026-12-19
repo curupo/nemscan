@@ -22,6 +22,7 @@ const {
   nodesListHTML,
   navHTML,
   heroMosaicTransfers,
+  themeInitScript,
   heroTxs,
   renderMosaicTransferRow,
   mosaicTransferMoreRows,
@@ -47,6 +48,7 @@ const {
   exchangeAddressNotFoundHTML,
 } = await import("../src/html.js");
 const { refreshNodeOptions } = await import("../src/nodePool.js");
+const { timeTag } = await import("../src/helpers.js");
 const { upsertMosaicTransfer, upsertTxTypeArchive, upsertExchangeAddress, bumpExchangeDailyFlow, upsertMosaic } = await import("../src/db.js");
 const { addrFromPubKey } = await import("../src/helpers.js");
 
@@ -910,4 +912,55 @@ test("exchangeAddressNotFoundHTML names both the exchange and the untracked addr
 
 test("navHTML includes an Exchanges link", () => {
   assert.match(navHTML("/exchanges"), /href="\/exchanges"[^>]*class="active"[^>]*>Exchanges/);
+});
+
+test("timeTag renders UTC by default and keeps the full instant for the browser to reformat", () => {
+  const date = new Date("2026-11-16T17:03:04.000Z");
+  assert.equal(timeTag(date, "sec"), '<time datetime="2026-11-16T17:03:04.000Z" data-tz="sec">2026-11-16 17:03:04 UTC</time>');
+  assert.match(timeTag(date, "min"), />2026-11-16 17:03 UTC</);
+  assert.match(timeTag(date, "date"), />2026-11-16</);
+});
+
+test("navHTML puts a time zone selector, defaulting to UTC, right after the theme selector", () => {
+  const html = navHTML("/mosaics");
+  assert.ok(html.indexOf('aria-label="Theme"') < html.indexOf('aria-label="Time zone"'));
+  assert.match(html, /class="theme-menu-item active" data-tz-choice="utc"/);
+});
+
+// Runs the real client script against a minimal fake DOM.
+function runTimeZoneScript(stored) {
+  const time = {
+    dataset: { tz: "min" },
+    textContent: "2026-11-16 17:03 UTC",
+    getAttribute: () => "2026-11-16T17:03:00.000Z",
+  };
+  const saved = { "nemscan-tz": stored };
+  const listeners = {};
+  const window = {};
+  const document = {
+    documentElement: { setAttribute() {} },
+    querySelectorAll: (sel) => (sel === "time[data-tz]" ? [time] : []),
+    addEventListener: (name, fn) => (listeners[name] = fn),
+  };
+  const localStorage = { getItem: (k) => saved[k] ?? null, setItem: (k, v) => (saved[k] = v) };
+  class MutationObserver { observe() {} }
+  const source = themeInitScript().replace(/^<script>|<\/script>$/g, "");
+  new Function("window", "document", "localStorage", "MutationObserver", source)(window, document, localStorage, MutationObserver);
+  listeners.DOMContentLoaded();
+  return { time, window, saved };
+}
+
+test("the client script switches times between UTC and the browser's zone and remembers the choice", (t) => {
+  const previous = process.env.TZ;
+  process.env.TZ = "Asia/Tokyo";
+  t.after(() => (previous === undefined ? delete process.env.TZ : (process.env.TZ = previous)));
+
+  const { time, window, saved } = runTimeZoneScript(undefined);
+  assert.equal(time.textContent, "2026-11-16 17:03 UTC");
+  window.setTimeZone("local");
+  assert.equal(time.textContent, "2026-11-17 02:03 GMT+9");
+  assert.equal(saved["nemscan-tz"], "local");
+  window.setTimeZone("utc");
+  assert.equal(time.textContent, "2026-11-16 17:03 UTC");
+  assert.equal(runTimeZoneScript("local").time.textContent, "2026-11-17 02:03 GMT+9");
 });

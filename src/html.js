@@ -15,6 +15,7 @@ import {
 import {
   nemDate,
   timeAgo,
+  timeTag,
   truncKey,
   truncHash,
   addrFromPubKey,
@@ -177,6 +178,16 @@ export function navToolsHTML(showSearch = true) {
         <button type="button" class="theme-menu-item" data-theme-choice="dim" role="menuitem" title="Dim" aria-label="Dim" onclick="setTheme('dim')"><span class="theme-menu-icon">&#9680;</span></button>
         <button type="button" class="theme-menu-item" data-theme-choice="dark" role="menuitem" title="Dark" aria-label="Dark" onclick="setTheme('dark')"><span class="theme-menu-icon">&#9790;</span></button>
       </div>
+    </div>
+    <div class="theme-switch tz-switch">
+      <button type="button" class="theme-switch-btn" aria-haspopup="true" aria-expanded="false" onclick="toggleThemeMenu(event)" title="Time zone">
+        <span data-tz-label>UTC</span>
+        <span class="theme-switch-caret">&#9662;</span>
+      </button>
+      <div class="theme-menu" role="menu" aria-label="Time zone">
+        <button type="button" class="theme-menu-item active" data-tz-choice="utc" role="menuitem" onclick="setTimeZone('utc')">UTC</button>
+        <button type="button" class="theme-menu-item" data-tz-choice="local" role="menuitem" onclick="setTimeZone('local')">Local</button>
+      </div>
     </div>`;
 }
 
@@ -278,7 +289,7 @@ export function themeInitScript() {
   var THEMES = ['light','dim','dark'];
   var ICONS = { light: '&#9728;', dim: '&#9680;', dark: '&#9790;' };
   function sync(theme) {
-    document.querySelectorAll('.theme-menu-item').forEach(function(b) {
+    document.querySelectorAll('.theme-menu-item[data-theme-choice]').forEach(function(b) {
       b.classList.toggle('active', b.dataset.themeChoice === theme);
     });
     document.querySelectorAll('[data-theme-icon]').forEach(function(el) { el.innerHTML = ICONS[theme]; });
@@ -374,7 +385,53 @@ export function themeInitScript() {
     location.href = '/';
   };
   document.addEventListener('click', function() { closeMenus(); });
-  document.addEventListener('DOMContentLoaded', function() { sync(theme); });
+  var TZ_KEY = 'nemscan-tz';
+  var tz;
+  try { tz = localStorage.getItem(TZ_KEY); } catch (e) {}
+  if (tz !== 'local') tz = 'utc';
+  function pad(n) { return String(n).padStart(2, '0'); }
+  function zoneName(d) {
+    if (tz === 'utc') return 'UTC';
+    var min = -d.getTimezoneOffset();
+    var abs = Math.abs(min);
+    return 'GMT' + (min < 0 ? '-' : '+') + Math.floor(abs / 60) + (abs % 60 ? ':' + pad(abs % 60) : '');
+  }
+  function formatTime(el) {
+    var d = new Date(el.getAttribute('datetime'));
+    if (isNaN(d)) return;
+    var get = function(name) { return d[(tz === 'utc' ? 'getUTC' : 'get') + name](); };
+    var kind = el.dataset.tz;
+    var text = get('FullYear') + '-' + pad(get('Month') + 1) + '-' + pad(get('Date'));
+    if (kind !== 'date') {
+      text += ' ' + pad(get('Hours')) + ':' + pad(get('Minutes'));
+      if (kind === 'sec') text += ':' + pad(get('Seconds'));
+      text += ' ' + zoneName(d);
+    }
+    // Only write on a real change, so the observer below can't re-trigger itself.
+    if (el.textContent !== text) el.textContent = text;
+  }
+  function applyTimes(root) {
+    if (root.matches && root.matches('time[data-tz]')) formatTime(root);
+    if (root.querySelectorAll) root.querySelectorAll('time[data-tz]').forEach(formatTime);
+  }
+  function syncTz() {
+    document.querySelectorAll('[data-tz-choice]').forEach(function(b) {
+      b.classList.toggle('active', b.dataset.tzChoice === tz);
+    });
+    document.querySelectorAll('[data-tz-label]').forEach(function(el) { el.textContent = zoneName(new Date()); });
+    applyTimes(document);
+  }
+  window.setTimeZone = function(value) {
+    tz = value === 'local' ? 'local' : 'utc';
+    try { localStorage.setItem(TZ_KEY, tz); } catch (e) {}
+    syncTz();
+    closeMenus();
+  };
+  // Covers both the initial parse and content swapped in later (htmx, tx detail).
+  new MutationObserver(function(records) {
+    records.forEach(function(r) { r.addedNodes.forEach(applyTimes); });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('DOMContentLoaded', function() { sync(theme); syncTz(); });
 })();
 </script>`;
 }
@@ -533,7 +590,7 @@ export function heroExchange(name) {
 export function renderPollRow(p, num) {
   const expired = Date.now() > p.doe;
   const typeName = p.type === 1 ? "White List" : "POI";
-  const expires = new Date(p.doe).toISOString().slice(0, 10);
+  const expires = timeTag(new Date(p.doe), "date");
   return `<tr>
     <td class="td-num">${num}</td>
     <td><a href="https://explorer.nemtool.com/#/poll?id=${esc(p.id)}" class="mono-link" target="_blank" rel="noopener" title="${esc(p.title)}">${esc(p.title)}</a></td>
@@ -716,7 +773,7 @@ export function exchangeFlowSectionHTML(name, data) {
     { inflow: 0, outflow: 0 },
   );
   return `<div class="card-head">
-    <div class="card-title">${esc(name)} <span class="count-badge">${data.length} active day${data.length === 1 ? "" : "s"}</span></div>
+    <div class="card-title">${esc(name)} <span class="count-badge">${data.length} active day${data.length === 1 ? "" : "s"}</span> <span class="muted">(UTC)</span></div>
     <span class="total-txt">In: <strong>${xem(totals.inflow)} XEM</strong> &middot; Out: <strong>${xem(totals.outflow)} XEM</strong></span>
   </div>
   <div style="padding:16px;">${exchangeFlowChartHTML(data)}</div>`;
@@ -783,8 +840,8 @@ export function exchangeOverviewHTML(list) {
     { inflow_7d: 0, outflow_7d: 0 },
   );
   const totalsHTML = `<div class="exchange-totals">
-    <div class="exchange-card-stat"><span class="exchange-stat-label">7D IN (all exchanges)</span><span class="exchange-stat-val in">${xem(totals.inflow_7d)} XEM</span></div>
-    <div class="exchange-card-stat"><span class="exchange-stat-label">7D OUT (all exchanges)</span><span class="exchange-stat-val out">${xem(totals.outflow_7d)} XEM</span></div>
+    <div class="exchange-card-stat"><span class="exchange-stat-label">7D IN (all exchanges, UTC)</span><span class="exchange-stat-val in">${xem(totals.inflow_7d)} XEM</span></div>
+    <div class="exchange-card-stat"><span class="exchange-stat-label">7D OUT (all exchanges, UTC)</span><span class="exchange-stat-val out">${xem(totals.outflow_7d)} XEM</span></div>
   </div>`;
   const cards = list
     .map((e) => {
@@ -841,7 +898,7 @@ export function homeStatsHTML(height, avgBlockSecs) {
   const renderCol = (stats) =>
     `<div class="home-stat-col">${stats.map(renderStat).join("")}</div>`;
   const networkStat = `
-    <div class="home-stat home-stat-chart"><div class="home-stat-label">TXNS / DAY</div>${dailyTxChartHTML()}</div>`;
+    <div class="home-stat home-stat-chart"><div class="home-stat-label">TXNS / DAY (UTC)</div>${dailyTxChartHTML()}</div>`;
   return `<div class="home-stats">${renderCol(leftCol)}${renderCol(midCol)}${networkStat}</div>`;
 }
 
@@ -1081,7 +1138,7 @@ export function blocksTableHTML(blocks, page, totalPages, limit, chainHeight) {
         <a href="/block/${b.height}" class="blk-num">${b.height}</a>
       </div></td>
       <td><div class="age-rel">${timeAgo(date)}</div>
-          <div class="age-abs">${date.toISOString().slice(0, 19).replace("T", " ")} UTC</div></td>
+          <div class="age-abs">${timeTag(date, "sec")}</div></td>
       <td><span class="txn-pill ${txns > 0 ? "txn-pos" : "txn-zero"}">${txns}</span></td>
       <td>${((a) => `<a href="/account/${a}" class="harv" title="${a}">${truncKey(a)}</a>`)(addrFromPubKey(b.signer) ?? b.signer)}</td>
       <td class="diff-val">${formatDiff(b.difficulty)}</td>
@@ -1145,7 +1202,7 @@ export function blockDetailHTML(block, chainHeight) {
     ["Status", `<span class="status-ok">✓ Confirmed</span>`],
     [
       "Timestamp",
-      `${timeAgo(date)} <span class="muted">(${date.toISOString().slice(0, 19).replace("T", " ")} UTC)</span>`,
+      `${timeAgo(date)} <span class="muted">(${timeTag(date, "sec")})</span>`,
     ],
     [
       "Transactions",
@@ -1202,7 +1259,7 @@ export function blockDetailHTML(block, chainHeight) {
                 recipient: isT ? tx.recipient : "",
                 amount: isT ? `${xem(tx.amount)} XEM` : "",
                 fee: `${xem(tx.fee)} XEM`,
-                time: `${nemDate(tx.timeStamp).toISOString().slice(0, 19).replace("T", " ")} UTC`,
+                time: timeTag(nemDate(tx.timeStamp), "sec"),
                 message: msg,
                 signature: tx.signature,
               };
@@ -1418,7 +1475,7 @@ export function txDetailHTML(tx, hash, height) {
     ],
     [
       "Timestamp",
-      `${timeAgo(date)} <span class="muted">(${date.toISOString().slice(0, 19).replace("T", " ")} UTC)</span>`,
+      `${timeAgo(date)} <span class="muted">(${timeTag(date, "sec")})</span>`,
     ],
     [
       "Type",
@@ -1427,7 +1484,7 @@ export function txDetailHTML(tx, hash, height) {
     ["Version", `<span class="mono">${tx.version & 0xff}</span>`],
     [
       "Deadline",
-      `${nemDate(tx.deadline).toISOString().slice(0, 19).replace("T", " ")} UTC`,
+      `${timeTag(nemDate(tx.deadline), "sec")}`,
     ],
     [
       "Sender",
@@ -1601,7 +1658,7 @@ export function renderTxRow(pair, accountAddress) {
     <td>${dirBadge}</td>
     <td><a href="/tx/${hash}?height=${meta.height}&ts=${tx.timeStamp}" class="tx-hash" title="${hash}">${truncHash(hash)}</a></td>
     <td><a href="/block/${meta.height}" class="blk-link">${meta.height || 0}</a></td>
-    <td><div class="age-rel">${timeAgo(date)}</div><div class="age-abs">${date.toISOString().slice(0, 16).replace("T", " ")} UTC</div></td>
+    <td><div class="age-rel">${timeAgo(date)}</div><div class="age-abs">${timeTag(date, "min")}</div></td>
     <td>${fromCell}</td>
     <td>${toCell}</td>
     <td class="td-right">${amountCell}</td>
@@ -1669,7 +1726,7 @@ export function renderGlobalTxRow(item) {
     <td><span class="type-pill ${isTransfer ? "type-transfer" : "type-other"}">${TX_TYPES[tx.type] || `Type ${tx.type}`}</span></td>
     <td class="td-right">${amountCell}</td>
     <td class="td-right fee-val">${xem(tx.fee)} XEM</td>
-    <td class="mono-muted">${date.toISOString().slice(0, 16).replace("T", " ")} UTC</td>
+    <td class="mono-muted">${timeTag(date, "min")}</td>
     <td>${timeAgo(date)}</td>
   </tr>`;
 }
@@ -1706,7 +1763,7 @@ export function renderTxTypeArchiveRow(row) {
     <td><span class="type-pill ${row.type === 257 ? "type-transfer" : "type-other"}">${TX_TYPES[row.type] || `Type ${esc(String(row.type))}`}</span></td>
     <td class="td-right">${amountCell}</td>
     <td class="td-right fee-val">${xem(row.fee)} XEM</td>
-    <td class="mono-muted">${date.toISOString().slice(0, 16).replace("T", " ")} UTC</td>
+    <td class="mono-muted">${timeTag(date, "min")}</td>
     <td>${timeAgo(date)}</td>
   </tr>`;
 }
@@ -1858,7 +1915,7 @@ export function harvestsHTML(data) {
       const date = nemDate(h.timeStamp);
       return `<tr>
       <td><a href="/block/${h.height}" class="blk-link">${h.height}</a></td>
-      <td><div class="age-rel">${timeAgo(date)}</div><div class="age-abs">${date.toISOString().slice(0, 19).replace("T", " ")} UTC</div></td>
+      <td><div class="age-rel">${timeAgo(date)}</div><div class="age-abs">${timeTag(date, "sec")}</div></td>
       <td class="diff-val">${formatDiff(h.difficulty)}</td>
       <td class="td-right fee-val">${xem(h.totalFee)} XEM</td>
     </tr>`;
@@ -2060,14 +2117,7 @@ export function mosaicDetailHTML(m, liveData, transfers = []) {
       ? [
           [
             "Create Time",
-            nemDate(m.time_stamp).toLocaleString("en", {
-              year: "numeric",
-              month: "short",
-              day: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-              timeZoneName: "short",
-            }),
+            timeTag(nemDate(m.time_stamp), "min"),
           ],
         ]
       : []),
@@ -2223,11 +2273,7 @@ export function renderMosaicRow(m, num) {
     ? `<span class="badge-yes">Yes</span>`
     : `<span class="badge-no">No</span>`;
   const createTime = m.time_stamp
-    ? nemDate(m.time_stamp).toLocaleDateString("en", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      })
+    ? timeTag(nemDate(m.time_stamp), "date")
     : `<span class="muted">—</span>`;
   return `<tr>
     <td class="td-num">${num}</td>

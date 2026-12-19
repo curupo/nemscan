@@ -7,6 +7,18 @@ export function nemDate(ts) {
   return new Date(NEM_EPOCH_MS + ts * 1000);
 }
 
+// Server-rendered text is always UTC (the default, and what's shown without
+// JavaScript). tzScript in html.js rewrites these elements in the browser when
+// the visitor picks their local time zone. kind: "sec", "min" or "date".
+export function timeTag(date, kind) {
+  const iso = date.toISOString();
+  const text =
+    kind === "date"
+      ? iso.slice(0, 10)
+      : `${iso.slice(0, kind === "sec" ? 19 : 16).replace("T", " ")} UTC`;
+  return `<time datetime="${iso}" data-tz="${kind}">${text}</time>`;
+}
+
 export function dateKeyFromTs(ts) {
   return nemDate(ts).toISOString().slice(0, 10);
 }
